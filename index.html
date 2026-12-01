@@ -122,20 +122,32 @@
       <strong>Αποποίηση Ευθύνης (18+):</strong> Τα δεδομένα αντλούνται σε πραγματικό χρόνο από δημόσια, δωρεάν endpoints (Polymarket Gamma API & ESPN Public API) αποκλειστικά για στατιστική ανάλυση αγοράς και εκπαιδευτική χρήση.
     </div>
   </div>
-  <script>
+    <script>
     let previousTickPrices = {};
     let autoInterval = null;
     let isStreaming = true;
 
-    async function fetchWithCorsFallback(targetUrl) {
+    // Δοκιμάζει 3 δωρεάν τρόπους σύνδεσης ώστε να μην μπλοκάρει ποτέ από τον browser (CORS)
+    async function fetchSmartStream(targetUrl) {
+      // 1. Απευθείας σύνδεση (δουλεύει άμεσα για ESPN)
       try {
-        const directRes = await fetch(targetUrl);
-        if (directRes.ok) return await directRes.json();
+        const res = await fetch(targetUrl);
+        if (res.ok) return await res.json();
       } catch (e) {}
-      const proxyUrl = "https://corsproxy.io?" + encodeURIComponent(targetUrl);
-      const proxyRes = await fetch(proxyUrl);
-      if (!proxyRes.ok) throw new Error("Αδυναμία σύνδεσης με τον server");
-      return await proxyRes.json();
+
+      // 2. Δωρεάν Proxy #1 (AllOrigins)
+      try {
+        const res = await fetch("https://allorigins.win" + encodeURIComponent(targetUrl));
+        if (res.ok) {
+          const wrapper = await res.json();
+          if (wrapper && wrapper.contents) return JSON.parse(wrapper.contents);
+        }
+      } catch (e) {}
+
+      // 3. Δωρεάν Proxy #2 (CodeTabs)
+      const res3 = await fetch("https://codetabs.com" + encodeURIComponent(targetUrl));
+      if (!res3.ok) throw new Error("Όλοι οι servers είναι προσωρινά απασχολημένοι");
+      return await res3.json();
     }
 
     function runMLAnomalyModel(absDropPercent, tickDeltaPercent, volumeFactor) {
@@ -176,14 +188,14 @@
         }
         status.textContent = "Τελευταίο Live Tick: " + new Date().toLocaleTimeString();
       } catch (error) {
-        status.textContent = "Σφάλμα σύνδεσης: " + error.message;
+        status.textContent = "Επανασύνδεση... (" + error.message + ")";
       }
     }
 
     async function loadPolymarketLive(sportsOnly) {
       const tagParam = sportsOnly ? "&tag_id=1" : "";
       const url = `https://polymarket.com{tagParam}`;
-      const events = await fetchWithCorsFallback(url);
+      const events = await fetchSmartStream(url);
 
       const rows = [];
       events.forEach(ev => {
@@ -221,14 +233,18 @@
     }
 
     async function loadEspnLive() {
-      const leagues = ["eng.1", "uefa.champions", "esp.1"];
-      const results = await Promise.all(
-        leagues.map(lg => fetchWithCorsFallback(`https://espn.com{lg}/scoreboard`))
-      );
+      const feeds = [
+        "https://espn.com",
+        "https://espn.com",
+        "https://espn.com"
+      ];
 
+      const settled = await Promise.allSettled(feeds.map(u => fetchSmartStream(u)));
       const rows = [];
-      results.forEach(data => {
-        (data.events || []).forEach(ev => {
+
+      settled.forEach(res => {
+        if (res.status !== "fulfilled" || !res.value?.events) return;
+        res.value.events.forEach(ev => {
           const comp = ev.competitions?.[0];
           if (!comp) return;
           const oddsObj = comp.odds?.[0];
@@ -304,6 +320,10 @@
 
     fetchRealStream();
     startAutoStream();
+  </script>
+</body>
+</html>
+
   </script>
 </body>
 </html>
