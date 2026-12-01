@@ -122,20 +122,17 @@
       <strong>Αποποίηση Ευθύνης (18+):</strong> Τα δεδομένα αντλούνται σε πραγματικό χρόνο από δημόσια, δωρεάν endpoints (Polymarket Gamma API & ESPN Public API) αποκλειστικά για στατιστική ανάλυση αγοράς και εκπαιδευτική χρήση.
     </div>
   </div>
-    <script>
+   <script>
     let previousTickPrices = {};
     let autoInterval = null;
     let isStreaming = true;
 
-    // Δοκιμάζει 3 δωρεάν τρόπους σύνδεσης ώστε να μην μπλοκάρει ποτέ από τον browser (CORS)
     async function fetchSmartStream(targetUrl) {
-      // 1. Απευθείας σύνδεση (δουλεύει άμεσα για ESPN)
       try {
         const res = await fetch(targetUrl);
         if (res.ok) return await res.json();
       } catch (e) {}
 
-      // 2. Δωρεάν Proxy #1 (AllOrigins)
       try {
         const res = await fetch("https://allorigins.win" + encodeURIComponent(targetUrl));
         if (res.ok) {
@@ -144,9 +141,8 @@
         }
       } catch (e) {}
 
-      // 3. Δωρεάν Proxy #2 (CodeTabs)
       const res3 = await fetch("https://codetabs.com" + encodeURIComponent(targetUrl));
-      if (!res3.ok) throw new Error("Όλοι οι servers είναι προσωρινά απασχολημένοι");
+      if (!res3.ok) throw new Error("Server προσωρινά απασχολημένος");
       return await res3.json();
     }
 
@@ -172,7 +168,7 @@
 
     function startAutoStream() {
       clearInterval(autoInterval);
-      autoInterval = setInterval(() => { if (isStreaming) fetchRealStream(); }, 15000);
+      autoInterval = setInterval(function() { if (isStreaming) fetchRealStream(); }, 15000);
     }
 
     async function fetchRealStream() {
@@ -194,11 +190,11 @@
 
     async function loadPolymarketLive(sportsOnly) {
       const tagParam = sportsOnly ? "&tag_id=1" : "";
-      const url = `https://polymarket.com{tagParam}`;
+      const url = "https://polymarket.com" + tagParam;
       const events = await fetchSmartStream(url);
 
       const rows = [];
-      events.forEach(ev => {
+      events.forEach(function(ev) {
         if (!ev.markets || ev.markets.length === 0) return;
         const m = ev.markets[0];
         try {
@@ -211,7 +207,7 @@
 
           const decimalOdd = 1 / prob;
           const dayChange = (Number(m.oneDayPriceChange) || 0) * 100;
-          const prevProb = previousTickPrices[m.id] ?? prob;
+          const prevProb = previousTickPrices[m.id] !== undefined ? previousTickPrices[m.id] : prob;
           const liveTickDiff = (prob - prevProb) * 100;
           previousTickPrices[m.id] = prob;
 
@@ -221,14 +217,18 @@
           const mlScore = runMLAnomalyModel(absMove, Math.abs(liveTickDiff), volumeFactor);
 
           rows.push({
-            title: ev.title, selection: outcomes[0], probPercent: prob * 100,
-            decimalOdd, changePercent: liveTickDiff !== 0 ? liveTickDiff : dayChange,
-            isLiveTick: liveTickDiff !== 0, mlScore
+            title: ev.title,
+            selection: outcomes[0],
+            probPercent: prob * 100,
+            decimalOdd: decimalOdd,
+            changePercent: liveTickDiff !== 0 ? liveTickDiff : dayChange,
+            isLiveTick: liveTickDiff !== 0,
+            mlScore: mlScore
           });
         } catch (e) {}
       });
 
-      rows.sort((a, b) => b.mlScore - a.mlScore);
+      rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
       renderTable(rows.slice(0, 20));
     }
 
@@ -239,40 +239,45 @@
         "https://espn.com"
       ];
 
-      const settled = await Promise.allSettled(feeds.map(u => fetchSmartStream(u)));
+      const settled = await Promise.allSettled(feeds.map(function(u) { return fetchSmartStream(u); }));
       const rows = [];
 
-      settled.forEach(res => {
-        if (res.status !== "fulfilled" || !res.value?.events) return;
-        res.value.events.forEach(ev => {
-          const comp = ev.competitions?.[0];
+      settled.forEach(function(res) {
+        if (res.status !== "fulfilled" || !res.value || !res.value.events) return;
+        res.value.events.forEach(function(ev) {
+          const comp = ev.competitions && ev.competitions[0];
           if (!comp) return;
-          const oddsObj = comp.odds?.[0];
+          const oddsObj = comp.odds && comp.odds[0];
 
           let decimalOdd = 2.00;
-          let selectionLabel = ev.status?.type?.shortDetail || "Live / Προσεχής";
+          let selectionLabel = (ev.status && ev.status.type && ev.status.type.shortDetail) || "Live / Προσεχής";
           if (oddsObj && oddsObj.details) {
-            selectionLabel = `Line: ${oddsObj.details} (O/U ${oddsObj.overUnder || "-"})`;
+            selectionLabel = "Line: " + oddsObj.details + " (O/U " + (oddsObj.overUnder || "-") + ")";
           }
-          if (oddsObj?.homeTeamOdds?.moneyLine) {
+          if (oddsObj && oddsObj.homeTeamOdds && oddsObj.homeTeamOdds.moneyLine) {
             const ml = Number(oddsObj.homeTeamOdds.moneyLine);
             decimalOdd = ml > 0 ? (ml / 100) + 1 : (100 / Math.abs(ml)) + 1;
           }
 
           const probPercent = (1 / decimalOdd) * 100;
-          const prevProb = previousTickPrices[ev.id] ?? probPercent;
+          const prevProb = previousTickPrices[ev.id] !== undefined ? previousTickPrices[ev.id] : probPercent;
           const tickDiff = probPercent - prevProb;
           previousTickPrices[ev.id] = probPercent;
           const mlScore = runMLAnomalyModel(Math.abs(tickDiff) * 2, Math.abs(tickDiff), 1.2);
 
           rows.push({
-            title: ev.name, selection: selectionLabel, probPercent,
-            decimalOdd, changePercent: tickDiff, isLiveTick: tickDiff !== 0, mlScore
+            title: ev.name,
+            selection: selectionLabel,
+            probPercent: probPercent,
+            decimalOdd: decimalOdd,
+            changePercent: tickDiff,
+            isLiveTick: tickDiff !== 0,
+            mlScore: mlScore
           });
         });
       });
 
-      rows.sort((a, b) => b.mlScore - a.mlScore);
+      rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
       renderTable(rows.slice(0, 20));
     }
 
@@ -281,35 +286,34 @@
       tbody.innerHTML = "";
 
       if (rows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν βρέθηκαν ενεργές αγορές αυτή τη στιγμή.</td></tr>`;
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν βρέθηκαν ενεργές αγορές αυτή τη στιγμή.</td></tr>';
         return;
       }
 
       let anomalyCounter = 0;
       let biggestDrop = 0;
 
-      rows.forEach(r => {
+      rows.forEach(function(r) {
         if (r.mlScore >= 60) anomalyCounter++;
         if (Math.abs(r.changePercent) > biggestDrop) biggestDrop = Math.abs(r.changePercent);
 
         let badgeClass = "badge-low";
-        let badgeText = `Σταθερό (${r.mlScore.toFixed(0)}%)`;
-        if (r.mlScore >= 75) { badgeClass = "badge-high"; badgeText = `Απότομη Κίνηση (${r.mlScore.toFixed(0)}%)`; }
-        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = `Μεταβολή (${r.mlScore.toFixed(0)}%)`; }
+        let badgeText = "Σταθερό (" + r.mlScore.toFixed(0) + "%)";
+        if (r.mlScore >= 75) { badgeClass = "badge-high"; badgeText = "Απότομη Κίνηση (" + r.mlScore.toFixed(0) + "%)"; }
+        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = "Μεταβολή (" + r.mlScore.toFixed(0) + "%)"; }
 
         const changeClass = r.changePercent < 0 ? "drop" : (r.changePercent > 0 ? "rise" : "");
         const changeSign = r.changePercent > 0 ? "+" : "";
         const tickTag = r.isLiveTick ? " [LIVE TICK]" : " (24h)";
 
         const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td><strong>${r.title}</strong></td>
-          <td style="color:var(--accent)">${r.selection}</td>
-          <td>${r.probPercent.toFixed(1)}%</td>
-          <td><strong>${r.decimalOdd.toFixed(2)}</strong></td>
-          <td class="${changeClass}">${changeSign}${r.changePercent.toFixed(2)}%<small style="color:var(--muted)">${tickTag}</small></td>
-          <td><span class="badge ${badgeClass}">${badgeText}</span></td>
-        `;
+        tr.innerHTML =
+          "<td><strong>" + r.title + "</strong></td>" +
+          "<td style='color:var(--accent)'>" + r.selection + "</td>" +
+          "<td>" + r.probPercent.toFixed(1) + "%</td>" +
+          "<td><strong>" + r.decimalOdd.toFixed(2) + "</strong></td>" +
+          "<td class='" + changeClass + "'>" + changeSign + r.changePercent.toFixed(2) + "%<small style='color:var(--muted)'>" + tickTag + "</small></td>" +
+          "<td><span class='badge " + badgeClass + "'>" + badgeText + "</span></td>";
         tbody.appendChild(tr);
       });
 
@@ -324,6 +328,3 @@
 </body>
 </html>
 
-  </script>
-</body>
-</html>
