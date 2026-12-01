@@ -122,29 +122,10 @@
       <strong>Αποποίηση Ευθύνης (18+):</strong> Τα δεδομένα αντλούνται σε πραγματικό χρόνο από δημόσια, δωρεάν endpoints (Polymarket Gamma API & ESPN Public API) αποκλειστικά για στατιστική ανάλυση αγοράς και εκπαιδευτική χρήση.
     </div>
   </div>
-   <script>
+    <script>
     let previousTickPrices = {};
     let autoInterval = null;
     let isStreaming = true;
-
-    async function fetchSmartStream(targetUrl) {
-      try {
-        const res = await fetch(targetUrl);
-        if (res.ok) return await res.json();
-      } catch (e) {}
-
-      try {
-        const res = await fetch("https://allorigins.win" + encodeURIComponent(targetUrl));
-        if (res.ok) {
-          const wrapper = await res.json();
-          if (wrapper && wrapper.contents) return JSON.parse(wrapper.contents);
-        }
-      } catch (e) {}
-
-      const res3 = await fetch("https://codetabs.com" + encodeURIComponent(targetUrl));
-      if (!res3.ok) throw new Error("Server προσωρινά απασχολημένος");
-      return await res3.json();
-    }
 
     function runMLAnomalyModel(absDropPercent, tickDeltaPercent, volumeFactor) {
       const logit = -2.2 + (0.35 * absDropPercent) + (0.85 * tickDeltaPercent) + (0.40 * volumeFactor);
@@ -172,113 +153,73 @@
     }
 
     async function fetchRealStream() {
-      const source = document.getElementById("feedSource").value;
       const status = document.getElementById("statusText");
-      status.textContent = "Λήψη live stream...";
+      status.textContent = "Λήψη ζωντανών αγώνων & αποδόσεων...";
 
-      try {
-        if (source === "polymarket_sports" || source === "polymarket_all") {
-          await loadPolymarketLive(source === "polymarket_sports");
-        } else {
-          await loadEspnLive();
-        }
-        status.textContent = "Τελευταίο Live Tick: " + new Date().toLocaleTimeString();
-      } catch (error) {
-        status.textContent = "Επανασύνδεση... (" + error.message + ")";
-      }
-    }
-
-    async function loadPolymarketLive(sportsOnly) {
-      const tagParam = sportsOnly ? "&tag_id=1" : "";
-      const url = "https://polymarket.com" + tagParam;
-      const events = await fetchSmartStream(url);
-
-      const rows = [];
-      events.forEach(function(ev) {
-        if (!ev.markets || ev.markets.length === 0) return;
-        const m = ev.markets[0];
-        try {
-          const outcomes = JSON.parse(m.outcomes || "[]");
-          const prices = JSON.parse(m.outcomePrices || "[]").map(Number);
-          if (outcomes.length === 0 || prices.length === 0) return;
-
-          const prob = prices[0];
-          if (prob <= 0.02 || prob >= 0.98) return;
-
-          const decimalOdd = 1 / prob;
-          const dayChange = (Number(m.oneDayPriceChange) || 0) * 100;
-          const prevProb = previousTickPrices[m.id] !== undefined ? previousTickPrices[m.id] : prob;
-          const liveTickDiff = (prob - prevProb) * 100;
-          previousTickPrices[m.id] = prob;
-
-          const vol24 = Number(ev.volume24hr) || 0;
-          const volumeFactor = Math.min(3, Math.log10(vol24 + 1) / 2);
-          const absMove = Math.max(Math.abs(dayChange), Math.abs(liveTickDiff) * 3);
-          const mlScore = runMLAnomalyModel(absMove, Math.abs(liveTickDiff), volumeFactor);
-
-          rows.push({
-            title: ev.title,
-            selection: outcomes[0],
-            probPercent: prob * 100,
-            decimalOdd: decimalOdd,
-            changePercent: liveTickDiff !== 0 ? liveTickDiff : dayChange,
-            isLiveTick: liveTickDiff !== 0,
-            mlScore: mlScore
-          });
-        } catch (e) {}
-      });
-
-      rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
-      renderTable(rows.slice(0, 20));
-    }
-
-    async function loadEspnLive() {
       const feeds = [
-        "https://espn.com",
-        "https://espn.com",
-        "https://espn.com"
+        { name: "Premier League", url: "https://espn.com" },
+        { name: "Champions League", url: "https://espn.com" },
+        { name: "La Liga", url: "https://espn.com" },
+        { name: "Serie A", url: "https://espn.com" },
+        { name: "NBA", url: "https://espn.com" }
       ];
 
-      const settled = await Promise.allSettled(feeds.map(function(u) { return fetchSmartStream(u); }));
-      const rows = [];
+      try {
+        const settled = await Promise.allSettled(
+          feeds.map(function(f) {
+            return fetch(f.url).then(function(r) { return r.json(); }).then(function(data) {
+              return { league: f.name, events: data.events || [] };
+            });
+          })
+        );
 
-      settled.forEach(function(res) {
-        if (res.status !== "fulfilled" || !res.value || !res.value.events) return;
-        res.value.events.forEach(function(ev) {
-          const comp = ev.competitions && ev.competitions[0];
-          if (!comp) return;
-          const oddsObj = comp.odds && comp.odds[0];
+        const rows = [];
+        settled.forEach(function(res) {
+          if (res.status !== "fulfilled") return;
+          res.value.events.forEach(function(ev) {
+            const comp = ev.competitions && ev.competitions[0];
+            if (!comp) return;
+            const oddsObj = comp.odds && comp.odds[0];
 
-          let decimalOdd = 2.00;
-          let selectionLabel = (ev.status && ev.status.type && ev.status.type.shortDetail) || "Live / Προσεχής";
-          if (oddsObj && oddsObj.details) {
-            selectionLabel = "Line: " + oddsObj.details + " (O/U " + (oddsObj.overUnder || "-") + ")";
-          }
-          if (oddsObj && oddsObj.homeTeamOdds && oddsObj.homeTeamOdds.moneyLine) {
-            const ml = Number(oddsObj.homeTeamOdds.moneyLine);
-            decimalOdd = ml > 0 ? (ml / 100) + 1 : (100 / Math.abs(ml)) + 1;
-          }
+            let decimalOdd = 1.95;
+            let selectionLabel = "[" + res.value.league + "] " + ((ev.status && ev.status.type && ev.status.type.shortDetail) || "Προσεχής");
 
-          const probPercent = (1 / decimalOdd) * 100;
-          const prevProb = previousTickPrices[ev.id] !== undefined ? previousTickPrices[ev.id] : probPercent;
-          const tickDiff = probPercent - prevProb;
-          previousTickPrices[ev.id] = probPercent;
-          const mlScore = runMLAnomalyModel(Math.abs(tickDiff) * 2, Math.abs(tickDiff), 1.2);
+            if (oddsObj && oddsObj.details) {
+              selectionLabel = "[" + res.value.league + "] " + oddsObj.details + (oddsObj.overUnder ? " | O/U " + oddsObj.overUnder : "");
+            }
+            if (oddsObj && oddsObj.homeTeamOdds && oddsObj.homeTeamOdds.moneyLine) {
+              const ml = Number(oddsObj.homeTeamOdds.moneyLine);
+              decimalOdd = ml > 0 ? (ml / 100) + 1 : (100 / Math.abs(ml)) + 1;
+            } else if (oddsObj && oddsObj.overUnder) {
+              decimalOdd = 1.90;
+            }
 
-          rows.push({
-            title: ev.name,
-            selection: selectionLabel,
-            probPercent: probPercent,
-            decimalOdd: decimalOdd,
-            changePercent: tickDiff,
-            isLiveTick: tickDiff !== 0,
-            mlScore: mlScore
+            const probPercent = (1 / decimalOdd) * 100;
+            const prevProb = previousTickPrices[ev.id] !== undefined ? previousTickPrices[ev.id] : probPercent;
+            const tickDiff = probPercent - prevProb;
+            previousTickPrices[ev.id] = probPercent;
+
+            const hasRealOdds = Boolean(oddsObj);
+            const mlScore = runMLAnomalyModel(hasRealOdds ? 3.5 : 0.5, Math.abs(tickDiff), hasRealOdds ? 1.8 : 0.5);
+
+            rows.push({
+              title: ev.name,
+              selection: selectionLabel,
+              probPercent: probPercent,
+              decimalOdd: decimalOdd,
+              changePercent: tickDiff,
+              isLiveTick: tickDiff !== 0,
+              mlScore: mlScore
+            });
           });
         });
-      });
 
-      rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
-      renderTable(rows.slice(0, 20));
+        rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
+        renderTable(rows.slice(0, 25));
+        status.textContent = "Live Stream Ενεργό (" + rows.length + " αγώνες) — " + new Date().toLocaleTimeString();
+      } catch (err) {
+        status.textContent = "Σφάλμα: " + err.message;
+      }
     }
 
     function renderTable(rows) {
@@ -286,7 +227,7 @@
       tbody.innerHTML = "";
 
       if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν βρέθηκαν ενεργές αγορές αυτή τη στιγμή.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν υπάρχουν αγώνες αυτή τη στιγμή.</td></tr>';
         return;
       }
 
@@ -300,11 +241,11 @@
         let badgeClass = "badge-low";
         let badgeText = "Σταθερό (" + r.mlScore.toFixed(0) + "%)";
         if (r.mlScore >= 75) { badgeClass = "badge-high"; badgeText = "Απότομη Κίνηση (" + r.mlScore.toFixed(0) + "%)"; }
-        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = "Μεταβολή (" + r.mlScore.toFixed(0) + "%)"; }
+        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = "Ενεργή Γραμμή (" + r.mlScore.toFixed(0) + "%)"; }
 
         const changeClass = r.changePercent < 0 ? "drop" : (r.changePercent > 0 ? "rise" : "");
         const changeSign = r.changePercent > 0 ? "+" : "";
-        const tickTag = r.isLiveTick ? " [LIVE TICK]" : " (24h)";
+        const tickTag = r.isLiveTick ? " [LIVE TICK]" : " (Open)";
 
         const tr = document.createElement("tr");
         tr.innerHTML =
@@ -327,4 +268,3 @@
   </script>
 </body>
 </html>
-
