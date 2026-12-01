@@ -127,6 +127,17 @@
     let autoInterval = null;
     let isStreaming = true;
 
+    function getDateRangeParam() {
+      const start = new Date();
+      start.setDate(start.getDate() - 1);
+      const end = new Date();
+      end.setDate(end.getDate() + 7);
+      const fmt = function(d) {
+        return d.toISOString().slice(0, 10).replace(/-/g, "");
+      };
+      return "?dates=" + fmt(start) + "-" + fmt(end);
+    }
+
     function runMLAnomalyModel(absDropPercent, tickDeltaPercent, volumeFactor) {
       const logit = -2.2 + (0.35 * absDropPercent) + (0.85 * tickDeltaPercent) + (0.40 * volumeFactor);
       const prob = 1 / (1 + Math.exp(-logit));
@@ -154,14 +165,19 @@
 
     async function fetchRealStream() {
       const status = document.getElementById("statusText");
-      status.textContent = "Λήψη ζωντανών αγώνων & αποδόσεων...";
+      status.textContent = "Λήψη live αγορών & αγώνων...";
+      const dateQuery = getDateRangeParam();
 
       const feeds = [
-        { name: "Premier League", url: "https://espn.com" },
-        { name: "Champions League", url: "https://espn.com" },
-        { name: "La Liga", url: "https://espn.com" },
-        { name: "Serie A", url: "https://espn.com" },
-        { name: "NBA", url: "https://espn.com" }
+        { name: "Premier League", url: "https://espn.com" + dateQuery },
+        { name: "Champions League", url: "https://espn.com" + dateQuery },
+        { name: "Europa League", url: "https://espn.com" + dateQuery },
+        { name: "La Liga", url: "https://espn.com" + dateQuery },
+        { name: "Serie A", url: "https://espn.com" + dateQuery },
+        { name: "Bundesliga", url: "https://espn.com" + dateQuery },
+        { name: "Ligue 1", url: "https://espn.com" + dateQuery },
+        { name: "NBA", url: "https://espn.com" + dateQuery },
+        { name: "NHL", url: "https://espn.com" + dateQuery }
       ];
 
       try {
@@ -182,7 +198,8 @@
             const oddsObj = comp.odds && comp.odds[0];
 
             let decimalOdd = 1.95;
-            let selectionLabel = "[" + res.value.league + "] " + ((ev.status && ev.status.type && ev.status.type.shortDetail) || "Προσεχής");
+            let statusLabel = (ev.status && ev.status.type && ev.status.type.shortDetail) || "Προσεχής";
+            let selectionLabel = "[" + res.value.league + "] " + statusLabel;
 
             if (oddsObj && oddsObj.details) {
               selectionLabel = "[" + res.value.league + "] " + oddsObj.details + (oddsObj.overUnder ? " | O/U " + oddsObj.overUnder : "");
@@ -200,7 +217,12 @@
             previousTickPrices[ev.id] = probPercent;
 
             const hasRealOdds = Boolean(oddsObj);
-            const mlScore = runMLAnomalyModel(hasRealOdds ? 3.5 : 0.5, Math.abs(tickDiff), hasRealOdds ? 1.8 : 0.5);
+            const isLiveNow = ev.status && ev.status.type && ev.status.type.state === "in";
+            const mlScore = runMLAnomalyModel(
+              hasRealOdds ? (isLiveNow ? 5.2 : 3.4) : 0.8,
+              Math.abs(tickDiff),
+              hasRealOdds ? 1.9 : 0.6
+            );
 
             rows.push({
               title: ev.name,
@@ -209,13 +231,14 @@
               decimalOdd: decimalOdd,
               changePercent: tickDiff,
               isLiveTick: tickDiff !== 0,
-              mlScore: mlScore
+              mlScore: mlScore,
+              hasRealOdds: hasRealOdds
             });
           });
         });
 
         rows.sort(function(a, b) { return b.mlScore - a.mlScore; });
-        renderTable(rows.slice(0, 25));
+        renderTable(rows.slice(0, 30));
         status.textContent = "Live Stream Ενεργό (" + rows.length + " αγώνες) — " + new Date().toLocaleTimeString();
       } catch (err) {
         status.textContent = "Σφάλμα: " + err.message;
@@ -227,7 +250,7 @@
       tbody.innerHTML = "";
 
       if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν υπάρχουν αγώνες αυτή τη στιγμή.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted);">Δεν βρέθηκαν αγώνες.</td></tr>';
         return;
       }
 
@@ -239,13 +262,13 @@
         if (Math.abs(r.changePercent) > biggestDrop) biggestDrop = Math.abs(r.changePercent);
 
         let badgeClass = "badge-low";
-        let badgeText = "Σταθερό (" + r.mlScore.toFixed(0) + "%)";
-        if (r.mlScore >= 75) { badgeClass = "badge-high"; badgeText = "Απότομη Κίνηση (" + r.mlScore.toFixed(0) + "%)"; }
-        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = "Ενεργή Γραμμή (" + r.mlScore.toFixed(0) + "%)"; }
+        let badgeText = "Πρόγραμμα (" + r.mlScore.toFixed(0) + "%)";
+        if (r.mlScore >= 75) { badgeClass = "badge-high"; badgeText = "Live / Sharp Line (" + r.mlScore.toFixed(0) + "%)"; }
+        else if (r.mlScore >= 50) { badgeClass = "badge-med"; badgeText = "Ενεργή Απόδοση (" + r.mlScore.toFixed(0) + "%)"; }
 
         const changeClass = r.changePercent < 0 ? "drop" : (r.changePercent > 0 ? "rise" : "");
         const changeSign = r.changePercent > 0 ? "+" : "";
-        const tickTag = r.isLiveTick ? " [LIVE TICK]" : " (Open)";
+        const tickTag = r.isLiveTick ? " [LIVE TICK]" : (r.hasRealOdds ? " (Market)" : " (Est.)");
 
         const tr = document.createElement("tr");
         tr.innerHTML =
